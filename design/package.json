@@ -1,0 +1,9 @@
+{
+  "name": "luma-icon-compiler",
+  "private": true,
+  "scripts": {
+    "build": "node export.mjs",
+    "check": "node export.mjs --check"
+  },
+  "devDependencies": {"@resvg/resvg-js": "2.6.2"}
+}

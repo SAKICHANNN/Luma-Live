@@ -1,0 +1,132 @@
+package studio.luma.live;
+
+import android.content.*;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.*;
+import android.widget.FrameLayout;
+import java.util.*;
+import static studio.luma.live.Recipe.serialize;
+import static studio.luma.live.SimpleBatch.*;
+
+// Package-local stand-in prevents JNI loading. All media are synthetic byte arrays.
+final class System {
+    static long currentTimeMillis(){return 1700000000000L;}
+    static void loadLibrary(String lib){
+        if(!lib.equals("luma"))throw new AssertionError("unexpected library");
+        Harness.hook.accept("link");
+    }
+}
+final class Harness {
+    static int calls,plays,delta,corrupt;
+    static int[] last;
+    static java.util.function.Consumer<String> hook;
+    static void reset(){calls=plays=delta=corrupt=0;last=null;hook=s->{};}
+    static byte[][] transform(byte[] data,int[] opt,Codec.Observer cb){
+        calls++;last=opt.clone();hook.accept("encode");
+        for(int i=0;i<4;i++)for(int p:new int[]{0,50,100})
+            if(!cb.progress(i,p))throw new IllegalArgumentException();
+        byte[] output=Arrays.copyOf(data,opt[Codec.TARGET]+delta);
+        output[3]=(byte)corrupt;
+        return new byte[][]{output,null,null,null};
+    }
+}
+final class Live {
+    final byte[] data;final int main,gain,sub;
+    static void require(boolean ok){if(!ok)throw new IllegalArgumentException();}
+    Live(byte[] b){
+        require(b.length>=4&&b[0]==42);data=b;
+        main=b[3]==1?0:2;gain=b[3]==2?0:2;sub=b[3]==3?1:0;
+    }
+    int[] spans(){return new int[]{data.length-4,2,2,0};}
+    Live assemble(byte[][] changes,int[] stats){return new Live(changes[0]);}
+}
+final class PhotoSize {
+    int w=4000,h=3000;
+    static PhotoSize of(Live x){PhotoSize p=new PhotoSize();if(x.data[3]==4)p.w=2000;return p;}
+    boolean same(PhotoSize p){return p.w==w&&p.h==h;}
+    int longer(){return Math.max(w,h);}
+    PhotoSize fit(int max){throw new AssertionError("unexpected resize");}
+    static void finish(Live a,Live b,int edge){throw new AssertionError("unexpected resize");}
+}
+final class Imaging {
+    static Bitmap preview(Live x,int scale){Harness.hook.accept("preview");return new Bitmap(x.data[1]);}
+    static void checkPair(Live x,Live y){Harness.hook.accept("pair");Live.require(y.data[3]!=5&&x.data[1]==y.data[1]);}
+}
+final class Viewer {static void play(Home h,Live x,boolean second,String tag){Harness.plays++;}}
+class Home extends Context {
+    static final int RESULT_OK=-1;
+    static final class Queue {
+        final ArrayDeque<Runnable> work=new ArrayDeque<>();
+        void execute(Runnable r){work.addLast(r);}
+        void next(){work.removeFirst().run();}
+    }
+    final Queue worker=new Queue(),main=new Queue();
+    void drain(){for(int i=0;i<4096;i++){
+        if(!worker.work.isEmpty())worker.next();
+        else if(!main.work.isEmpty())main.next();else return;
+    }throw new AssertionError("loop");}
+    void runOnUiThread(Runnable r){main.execute(r);}
+    final View brand=new View(),expertSurface=new View();
+    final WindowManager window=new WindowManager();
+    WindowManager getWindow(){return window;}
+    boolean closed,stopped,busy,cancellable;
+    Object dialog,trials,rehearsal;
+    final List<Uri> items=new ArrayList<>();
+    final Map<Uri,int[]> individual=new HashMap<>();
+    Storage files=new Storage(this);
+    Map<String,Storage.Receipt> saved=Collections.synchronizedMap(new HashMap<>());
+    final List<Object> trialMemory=new ArrayList<>();
+    Intent intent;int asks,requestCode;
+    void startActivityForResult(Intent i,int req){intent=i;requestCode=req;asks++;}
+    int dp(int n){return n;}
+    boolean isFinishing(){return false;}
+    boolean isDestroyed(){return closed;}
+    void cancel(){busy=false;}
+    void load(int n){}
+    Object retained;
+    int touches;
+    public boolean dispatchTouchEvent(MotionEvent e){touches++;return false;}
+    public Object getLastNonConfigurationInstance(){return retained;}
+    public Object onRetainNonConfigurationInstance(){return null;}
+    public void onCreate(Bundle b){}
+    protected void onSaveInstanceState(Bundle b){}
+    protected void onActivityResult(int req,int result,Intent data){}
+    public void onBackPressed(){}
+    protected void onResume(){stopped=false;} protected void onPause(){}
+    protected void onStop(){stopped=true;} protected void onDestroy(){closed=true;}
+    // Actual one-line Home.key is extracted from the selected production snapshot.
+    @@KEY@@
+}
+final class SimplePage {
+    static SimplePage page;
+    @@SUMMARY@@
+    String title(){return nothing(shown,shown.stats());}
+    String reason(){return reason(shown,shown.stats());}
+    SimpleBatch shown;
+    String msg="";
+    boolean output,hidden;
+    int count,progress,cannotOpen;
+    Bitmap bitmap;
+    final Start owner;
+    boolean waiting;
+    SimpleFiles discard;
+    void waiting(){waiting=true;owner.surface++;}
+    void confirmDiscard(SimpleFiles current){discard=current;}
+    SimplePage(Start s,FrameLayout f){page=this;owner=s;}
+    void progress(boolean saving,int total){progress++;owner.surface++;}
+    void progressValue(int i,int n,int p){}
+    void stopping(){}
+    void summary(SimpleBatch b,SimpleBatch.Totals t,String message,int n,boolean saved){owner.surface++;waiting=false;shown=b;msg=message;output=saved;count=n;}
+    void empty(String m){owner.surface++;waiting=false;shown=null;msg=m;}
+    void showPosition(int p,int n,boolean out,boolean movie){}
+    void image(Bitmap image){bitmap=image;}
+    void playable(){}
+    void cannotOpen(){cannotOpen++;}
+    void more(){}
+    void confirmProfessional(){}
+    void hide(){hidden=true;}
+    void show(){hidden=false;}
+    void closeSheet(){}
+}

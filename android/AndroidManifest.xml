@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="studio.luma.live" android:versionCode="21" android:versionName="0.6.3">
+ <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+ <application android:label="Luma 实况" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
+  <activity android:name=".Start" android:label="Luma" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"/>
+  <activity-alias android:name=".Home" android:targetActivity=".Start" android:label="Luma" android:exported="true">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity-alias>
+ </application>
+</manifest>

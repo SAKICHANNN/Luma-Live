@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+<UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><AssemblyName>Luma</AssemblyName>
+<ApplicationIcon>luma.ico</ApplicationIcon>
+<Version>0.6.3</Version>
+</PropertyGroup>
+<ItemGroup>
+  <Compile Include="../tests/BookCheck.cs" Link="BookCheck.cs" Condition="'$(Configuration)'=='Debug'"/>
+  <Compile Include="../tests/TrialCheck.cs" Link="TrialCheck.cs" Condition="'$(Configuration)'=='Debug'"/>
+  <Compile Include="../tests/SizingCheck.cs" Link="SizingCheck.cs" Condition="'$(Configuration)'=='Debug'"/>
+  <Compile Include="../tests/RefineCheck.cs" Link="RefineCheck.cs" Condition="'$(Configuration)'=='Debug' and '$(StartupObject)'=='Luma.RefineCheck' and !Exists('RefineCheck.cs')"/>
+  <Compile Include="../tests/PersistenceCheck.cs" Link="PersistenceCheck.cs" Condition="'$(Configuration)'=='Debug' and '$(StartupObject)'=='Luma.PersistenceCheck' and !Exists('PersistenceCheck.cs')"/>
+  <Compile Include="../tests/QueueCheck46.cs" Link="QueueCheck46.cs" Condition="'$(Configuration)'=='Debug' and '$(StartupObject)'=='Luma.QueueCheck46' and !Exists('QueueCheck46.cs')"/>
+  <Compile Include="../tests/RetryCheck47.cs" Link="RetryCheck47.cs" Condition="'$(Configuration)'=='Debug' and '$(StartupObject)'=='Luma.RetryCheck47' and !Exists('RetryCheck47.cs')"/>
+  <Compile Include="../tests/RetryCheck49.cs" Link="RetryCheck49.cs" Condition="'$(Configuration)'=='Debug' and '$(StartupObject)'=='Luma.RetryCheck49' and !Exists('RetryCheck49.cs')"/>
+  <Compile Include="../tests/PickerCheck50.cs" Link="PickerCheck50.cs" Condition="'$(Configuration)'=='Debug' and '$(StartupObject)'=='Luma.PickerCheck50' and !Exists('PickerCheck50.cs')"/>
+  <Compile Include="../tests/SimpleCheck.cs" Link="SimpleCheck.cs" Condition="'$(Configuration)'=='Debug' and '$(StartupObject)'=='Luma.SimpleCheck'"/>
+  <Resource Include="air.png"/>
+  <Resource Include="luma.png"/>
+  <Resource Include="luma.ico"/>
+  <Resource Include="hero.png"/>
+  <EmbeddedResource Include="../catalog/measured.tsv" LogicalName="Luma.measured.tsv" />
+</ItemGroup>
+</Project>

@@ -1,0 +1,127 @@
+package studio.luma.live;
+import java.util.*;
+import static studio.luma.live.BatchSafety44.*;
+
+/** Production Java control flow, synchronous fake resolver, no media. */
+public final class Verify {
+    static void accepted(int api, String mode) throws Exception {
+        Build.VERSION.SDK_INT=api;
+        Home h=measured();
+        h.cr.throwAfterCommit=mode.equals("lost");
+        h.cr.returnZeroAfterCommit=mode.equals("zero");
+        h.filtered(true,cap(h));
+        int published=h.cr.events.indexOf("published");
+        check(h.observed.finished==1 && h.cr.inserts==1 && h.cr.deleteCalls==0 &&
+              h.db.rows.size()==1 && h.saved.size()==1 && h.cr.stateQueries>=1 &&
+              published>=0 && h.cr.events.lastIndexOf("prior-hash")>published,"missing published readback");
+        h.filtered(true,cap(h));
+        check(h.cr.inserts==1 && h.observed.skipped==1,"duplicate");
+    }
+    static void rejected(int api,String fault) throws Exception {
+        Build.VERSION.SDK_INT=api;
+        Home h=measured();
+        String key=h.rehearsal.measuredKey(2);
+        h.cr.hook=event->{
+            if(!event.equals("published"))return;
+            Uri now=h.cr.committed.iterator().next();
+            switch(fault) {
+                case "different" -> h.cr.badCommitDigest=true;
+                case "sameLength" -> h.cr.data.get(now)[0]^=1;
+                case "absent" -> h.cr.data.remove(now);
+                case "trash" -> h.cr.committedTrashed=true;
+                case "unknown" -> h.cr.nullQuery=true;
+                case "pending" -> h.cr.nullPending=true;
+                case "queryError" -> h.cr.queryFails=true;
+                default -> throw new AssertionError("unknown case");
+            }
+        };
+        h.filtered(true,cap(h));
+        check(h.observed.finished==0 && h.observed.failed==1 && h.observed.attention==2 &&
+              h.files.awaiting(key) && h.saved.isEmpty() && h.db.rows.isEmpty(),"unverified success or missing hold");
+        h.filtered(true,cap(h));
+        check(h.cr.inserts==1 && h.cr.writes==1 && h.cr.deleteCalls==0 && h.cr.committed.size()==1 &&
+              h.files.awaiting(key) && h.db.rows.isEmpty() && h.observed.finished==0,"repeat created or cleaned up");
+        Uri now=h.cr.committed.iterator().next();
+        h.cr.data.put(now,Arrays.copyOf(h.cr.initial,3));
+        h.cr.badCommitDigest=h.cr.committedTrashed=h.cr.nullQuery=h.cr.nullPending=h.cr.queryFails=false;
+        h.filtered(true,cap(h));
+        check(h.observed.recovered==1 && h.observed.skipped==1 && h.cr.inserts==1 &&
+              h.cr.deleteCalls==0 && !h.files.awaiting(key) && h.db.rows.size()==1,"did not reconcile");
+    }
+    static void selection(int bad){
+        Home h=measured();
+        var old=h.rehearsal;
+        var originals=List.copyOf(h.items);
+        var prior=new HashMap<>(h.individual);
+        Intent i=new Intent(1);
+        i.clip=new ClipData(List.of(h.cr.second,h.cr.second,h.cr.first)){
+            @Override Item getItemAt(int n){return bad==3&&n==1?null:n==bad?new Item(null):super.getItemAt(n);}
+        };
+        h.onActivityResult(10,h.RESULT_OK,i);
+        if(bad<0){
+            check(h.items.equals(List.of(h.cr.second,h.cr.first)) && h.rehearsal==null &&
+                  h.individual.isEmpty(),"valid replacement failed");
+        }else{
+            check(h.items.equals(originals) && h.rehearsal==old && h.individual.equals(prior)
+                  && h.currentTrial(old),"invalid selection cleared state");
+        }
+    }
+    public static void main(String[] args) {
+        for(int api:new int[]{29,36}){
+            for(String mode:List.of("ack","lost","zero"))test(api+" success "+mode,()->accepted(api,mode));
+            for(String fault:List.of("different","sameLength","absent","unknown","pending","queryError","trash"))
+                if(!fault.equals("trash")||api>=30)test(api+" reject "+fault,()->rejected(api,fault));
+        }
+        for(int bad:new int[]{-1,0,1,2,3})test("picker branch "+bad,()->selection(bad));
+        test("valid single picker",()->{
+            Home h=measured();Intent i=new Intent(1);i.single=h.cr.second;
+            h.onActivityResult(10,h.RESULT_OK,i);
+            check(h.items.equals(List.of(i.single))&&h.individual.isEmpty()&&h.rehearsal==null,"single");
+        });
+        test("do not start filtered save while stopped",()->{
+            Home h=measured();h.stopped=true;refused(h,cap(h));
+            h.stopped=false;h.filtered(false,cap(h));check(h.observed.finished==1,"not resumed");
+        });
+        test("stop after first uncertain publication",()->{
+            Home h=measured();h.cr.badCommitDigest=true;h.filtered(true,all(h));
+            check(h.observed.failed==1 && h.observed.rest()==2 && h.cr.inserts==1 && h.cr.deleteCalls==0 &&
+                  h.saved.isEmpty() && h.db.rows.isEmpty(),"continued");
+        });
+        test("single preview acknowledgement mismatch",()->{
+            Home h=measured();h.sourceHash=Storage.sha(h.cr.initial);
+            h.copy=new Live(Arrays.copyOf(h.cr.initial,3));h.previewHash=Storage.sha(h.copy.data);
+            h.options=h.common;h.cr.badCommitDigest=true;
+            h.publish();h.publish();
+            check(h.cr.inserts==1&&h.cr.deleteCalls==0&&h.saved.isEmpty()&&h.files.awaiting(Home.key(h.sourceHash,h.options)),
+                  "single missing hold");
+        });
+        test("do not start single save while stopped",()->{
+            Home h=measured();h.sourceHash=Storage.sha(h.cr.initial);
+            h.copy=new Live(Arrays.copyOf(h.cr.initial,3));h.previewHash=Storage.sha(h.copy.data);
+            h.options=h.common;h.stopped=true;h.publish(false);
+            check(h.cr.inserts==0 && h.saved.isEmpty(),"stopped single save ran");
+            h.stopped=false;h.publish(false);
+            check(h.cr.inserts==1 && h.saved.size()==1,"foreground single save did not run");
+        });
+        for(boolean closed:List.of(false,true))test("deferred single confirmation after "+(closed?"destroy":"stop"),()->{
+            Home h=measured();h.sourceHash=Storage.sha(h.cr.initial);h.options=h.common;
+            h.copy=new Live(Arrays.copyOf(h.cr.initial,3));h.previewHash=Storage.sha(h.copy.data);
+            h.publish();check(h.cr.inserts==1&&h.saved.size()==1,"initial save");
+            h.copy=new Live(new byte[]{4,5,6});h.previewHash=Storage.sha(h.copy.data);
+            h.positive=null;h.publish();check(h.positive!=null&&h.cr.inserts==1,"no confirmation");
+            h.closed=closed;h.stopped=!closed;h.positive.run(null,null);
+            check(h.cr.inserts==1&&h.saved.size()==1&&!h.busy,"delayed callback started");
+        });
+        test("previous pending rejection still cleaned",()->{
+            Home h=measured();h.cr.rejectBeforeCommit=true;h.filtered(true,cap(h));
+            check(h.observed.finished==0&&h.cr.deletes==1&&h.cr.committed.isEmpty()&&
+                  !h.files.awaiting(h.rehearsal.measuredKey(2)),"pending cleanup failed");
+        });
+        test("reject changed trial before insert",()->{
+            Home h=measured();h.changeDigest=true;h.filtered(false,cap(h));
+            check(h.observed.failed==1&&h.cr.inserts==0,"altered trial");
+        });
+        if(failures!=0||runs!=33)throw new AssertionError("cases="+runs+" failures="+failures);
+        System.out.println("verified "+runs);
+    }
+}

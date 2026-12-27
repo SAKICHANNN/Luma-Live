@@ -1,0 +1,165 @@
+    static List<CheckBox> boxes(Home h){
+        return h.sheet.root.labels().stream().filter(x->x instanceof CheckBox).map(x->(CheckBox)x).toList();
+    }
+    static CheckBox box(Home h,int number){
+        return boxes(h).stream().filter(c->c.value.startsWith("第 "+number+" 张  ·")).findFirst().orElseThrow();
+    }
+    static void totals(Home h,int selected,int total,String before,String after,String saving){
+        String label="已勾选 "+selected+" / "+total+" 张\n原试算  "+before+" 字节\n重试后  "+after+" 字节\n减少  "+saving+" 字节";
+        check(h.sheet.root.labels().stream().anyMatch(v->v instanceof TextView tv&&tv.liveRegion==1&&tv.value.equals(label)),h.text());
+        check(boxes(h).size()==total&&boxes(h).stream().filter(CheckBox::isChecked).count()==selected,"checkbox states");
+        check(h.find("采用 "+selected+" 张").enabled==(selected>0)&&h.find("清空").enabled==(selected>0)
+                &&h.find("全选").enabled==(selected<total),"control enablement");
+    }
+    static Home choosing(){
+        Home h=pair();steps(h);emit(h,2,3,1);calls(h,95000,95000,85000);return h;
+    }
+    public static void main(String[] args){
+        previous48();runs=failures=0;
+        test("whole-scroll UI, default selection, live totals, clear, zero gate and select all",()->{
+            Home h=choosing();BatchTrial old=h.rehearsal;
+            small(h,"全选","清空","采用 2 张","取消","查看第 2 张记录","返回勾选汇总");
+            totals(h,2,2,"6","3","3");
+            box(h,1).click();totals(h,1,2,"3","1","2");
+            h.press("清空");totals(h,0,2,"0","0","0");h.press("采用 0 张");
+            check(h.sheet.showing&&h.cr.sourceReads==4,"zero selection executed");
+            h.press("全选");totals(h,2,2,"6","3","3");
+            h.press("清空");box(h,1).click();totals(h,1,2,"3","2","1");
+            h.press("取消");untouched(h,old);
+        });
+        test("independent detail expansion, exact overage and slack, first success stops",()->{
+            Home h=choosing();String hit="第 1 次  ·  95%  ·  2918 × 2188\n2 字节  ·  达标，余量 0 字节";
+            String miss="第 1 次  ·  95%  ·  2918 × 2188\n3 字节  ·  超出 1 字节";
+            String second="第 2 次  ·  85%  ·  2610 × 1958\n1 字节  ·  达标，余量 1 字节";
+            check(!h.text().contains(miss)&&!h.text().contains(hit),"details initially open");
+            box(h,2).click();h.press("查看第 2 张记录");
+            check(h.text().contains(miss+"\n\n"+second)&&!h.text().contains(hit)&&!h.text().contains("75%"),h.text());
+            h.press("查看第 1 张记录");check(h.text().contains(hit)&&h.text().contains(second),h.text());
+            h.press("收起第 2 张记录");check(!h.text().contains(miss)&&h.text().contains(hit),"wrong detail");
+            totals(h,1,2,"3","2","1");calls(h,95000,95000,85000);inMemory(h);
+        });
+        test("selection applied only to second photo, first preview and unselected digest stay intact",()->{
+            Home h=choosing();BatchTrial old=h.rehearsal;BatchTrial.Selection stale=cap(h);
+            Live preview=h.copy=new Live(h.cr.initial);Trials trials=h.trials=new Trials();int reads=h.cr.sourceReads;
+            box(h,1).click();Button use=h.find("采用 1 张");use.click();use.click();
+            check(h.cr.sourceReads==reads+1&&h.rehearsal!=old&&old.overCount()==2&&cap(h).size()==1&&cap(h).index(0)==1,
+                "incorrect adoption set or replay");
+            check(h.individual.size()==1&&h.individual.get(h.cr.second)[15]==85000&&h.options==h.common&&h.copy==preview&&h.trials==trials,"preview reset");
+            check(h.rehearsal.over(0)&&h.rehearsal.measuredKey(0).equals(old.measuredKey(0))&&h.rehearsal.bytes(0)==3,"original row changed");
+            all(h).checkOutput(0,Arrays.copyOf(h.cr.initial,3));inMemory(h);refused(h,stale);
+        });
+        test("selected current row refreshes, unchecked override stays identical",()->{
+            Home h=pair();int[] own=h.common.clone();own[9]=2;h.individual.put(h.cr.second,own);h.batch(false,true);
+            BatchTrial old=h.rehearsal;steps(h);emit(h,3,2,2);box(h,2).click();
+            h.copy=h.live=new Live(h.cr.initial);h.sourceHash=Storage.sha(h.live.data);h.trials=new Trials();h.press("采用 1 张");
+            check(h.copy==null&&h.trials==null&&h.options==h.individual.get(h.cr.first)&&h.options[15]==85000,"current row refresh");
+            check(h.individual.get(h.cr.second)==own&&h.rehearsal.measuredKey(1).equals(old.measuredKey(1))&&h.rehearsal.over(1),"unchecked override changed");
+            check(h.text().contains("只重试超标项  ·  1 张")&&h.text().contains("未超标  ·  1 张"),"wrong remaining scope");inMemory(h);
+        });
+        test("second round retries only previously unchecked overshoot",()->{
+            Home h=choosing();box(h,2).click();h.press("采用 1 张");
+            int[] first=h.individual.get(h.cr.first);String key=h.rehearsal.measuredKey(0);int enc=h.encoded;
+            h.press("只重试超标项");h.emitBytes=2;h.press("开始重试");
+            check(boxes(h).size()==1&&box(h,2).isChecked()&&h.encoded==enc+1,"retried accepted photo");
+            h.press("采用 1 张");
+            check(cap(h).size()==2&&h.individual.get(h.cr.first)==first&&h.rehearsal.measuredKey(0).equals(key)
+                  &&h.individual.get(h.cr.second)[14]==SizeRule.SHORT,"first plan lost");inMemory(h);
+        });
+        test("partial selection from 8 of 26 binds original nonconsecutive row numbers",()->{
+            Home h=new Home();h.items.clear();h.common=h.options=plan(0,2);
+            for(int i=1;i<=26;i++){
+                Uri u=new Uri(i);h.items.add(u);h.cr.data.put(u,new byte[]{(byte)i,1,2,3,4,5});
+            }
+            h.emitBytes=2;h.varySize=true;h.batch(false,true);BatchTrial old=h.rehearsal;
+            check(cap(h).size()==18&&old.overCount()==8,"8/26 setup");
+            h.varySize=false;steps(h);emit(h);h.press("清空");
+            for(int n:new int[]{2,5,8})box(h,n).click();
+            totals(h,3,8,"9","6","3");int reads=h.cr.sourceReads;h.press("采用 3 张");
+            check(h.cr.sourceReads==reads+3&&h.individual.size()==3&&h.rehearsal.overCount()==5&&cap(h).size()==21&&all(h).size()==26,"subset counts");
+            for(int i=0;i<26;i++){
+                boolean chosen=i==1||i==4||i==7;
+                check(chosen==h.individual.containsKey(h.items.get(i))&&chosen!=h.rehearsal.measuredKey(i).equals(old.measuredKey(i)),"mapping "+i);
+            }
+            inMemory(h);
+        });
+        test("large exact bytes are grouped and unrounded",()->{
+            Home h=pair();h.common[0]=855000;h.emitBytes=1022086;h.batch(false,true);steps(h);
+            emit(h,890508,849855,850000);totals(h,2,2,"2,044,172","1,699,855","344,317");
+            box(h,2).click();totals(h,1,2,"1,022,086","849,855","172,231");h.press("查看第 1 张记录");
+            check(h.text().contains("890,508 字节  ·  超出 35,508 字节")&&h.text().contains("849,855 字节  ·  达标，余量 5,145 字节"),h.text());
+            calls(h,95000,85000,95000);inMemory(h);
+        });
+        test("skipped geometry records are not reported as attempts",()->{
+            Home h=measured();steps(h);h.editor().setText("100 95 94.999 85 75");emit(h,3,2);
+            check(h.text().contains("100%  ·  3072 × 2304\n已跳过")&&h.text().contains("94.999%  ·  2918 × 2188\n已跳过")&&
+                  h.text().contains("第 2 次  ·  85%")&&!h.text().contains("第 3 次"),h.text());
+            calls(h,95000,85000);inMemory(h);
+        });
+        test("failed attempt retains earlier valid measurement and offers no checkbox",()->{
+            Home h=pair();steps(h);h.throwAt=85000;emit(h,3,2);h.press("查看第 1 张记录");
+            check(boxes(h).size()==1&&box(h,2).isChecked()&&h.text().contains("3 字节  ·  超出 1 字节")&&
+                  h.text().contains("第 2 次  ·  85%  ·  2610 × 1958\n未通过  ·  模拟编码失败"),h.text());
+            calls(h,95000,85000,95000);inMemory(h);
+        });
+        test("all misses show all attempts without a selection",()->{
+            Home h=pair();steps(h);emit(h);h.press("查看第 2 张记录");
+            check(boxes(h).isEmpty()&&!h.text().contains("已勾选")&&h.text().contains("第 3 次  ·  75%")&&h.text().contains("仍超出 1 字节"),h.text());inMemory(h);
+        });
+        test("manual size also shows actual dimensions, hit and remaining allowance",()->{
+            Home h=measured();retry(h,1);
+            check(h.text().contains("第 1 次  ·  短边 ≤ 1536 px  ·  2048 × 1536\n1 字节  ·  达标，余量 1 字节"),h.text());inMemory(h);
+        });
+        test("duplicate cannot be checked after original proposal is unchecked",()->{
+            Home h=new Home();h.common=h.options=plan(0,2);int[] own=h.common.clone();own[13]=3000;
+            h.individual.put(h.cr.second,own);h.batch(false,true);steps(h);emit(h,2);
+            h.press("查看第 2 张记录");check(h.text().contains("已跳过  ·  与已试算项重复")&&boxes(h).size()==1,"duplicate row");
+            h.press("清空");h.press("全选");check(box(h,1).isChecked()&&boxes(h).size()==1,"duplicate re-enabled");inMemory(h);
+        });
+        test("queued checkbox event and replay after adoption click cannot change chosen snapshot",()->{
+            Home h=choosing();CheckBox first=box(h,1),second=box(h,2);first.click();
+            Button apply=h.find("采用 1 张");h.beforeUI=()->{first.click();second.click();apply.click();};
+            apply.click();
+            check(h.individual.size()==1&&h.individual.containsKey(h.cr.second)&&h.rehearsal.over(0)&&h.cr.sourceReads==5,"selection race");inMemory(h);
+        });
+        test("old actions after page navigation, including checkbox, do not update replacement",()->{
+            Home h=choosing();BatchTrial old=h.rehearsal;CheckBox first=box(h,1);
+            Button adopt=h.find("采用 2 张"),toggle=h.find("查看第 2 张记录");
+            h.press("换个尺寸重试");first.click();adopt.click();toggle.click();
+            check(h.editor().value.equals("1536")&&!h.toggle().isChecked()&&h.cr.sourceReads==4,"detached page leaked state");untouched(h,old);
+        });
+        for(int mode=0;mode<4;mode++){
+            int k=mode;
+            test("subset commit aborted by cancel, changed plan, stopped UI or replaced trial "+k,()->{
+                Home h=choosing();BatchTrial old=h.rehearsal,replacement=old.fork();box(h,1).click();
+                h.beforeUI=()->{switch(k){case 0:h.cancel();break;case 1:h.common[16]++;break;case 2:h.stopped=true;break;case 3:h.rehearsal=replacement;}};
+                h.press("采用 1 张");untouched(h,k==3?replacement:old);
+                check(h.status.value.contains(k==0?"已取消采用":"未采用"),"missing status");
+            });
+        }
+        test("selected source SHA changed rejects, unselected source never reread",()->{
+            Home h=choosing();BatchTrial old=h.rehearsal;box(h,1).click();h.cr.data.get(h.cr.second)[0]^=1;
+            h.press("采用 1 张");check(h.cr.sourceReads==5&&h.status.value.contains("第 2 张已变化"),h.status.value);untouched(h,old);
+        });
+        test("pending earlier plan on selected input blocks even just before UI commit",()->{
+            Home h=choosing();BatchTrial old=h.rehearsal;box(h,1).click();String[] key={null};
+            h.beforeUI=()->key[0]=leavePending(h,h.cr.second,2);h.press("采用 1 张");
+            check(h.status.value.contains("待核对")&&h.rehearsal==old&&h.individual.isEmpty(),"pending race");held(h,key[0]);
+        });
+        test("unrelated pending receipt stays intact when its row is unchecked",()->{
+            Home h=choosing();box(h,1).click();String key=leavePending(h,h.cr.first,2);h.press("采用 1 张");
+            check(h.individual.size()==1&&h.individual.containsKey(h.cr.second)&&h.rehearsal.over(0),"wrong proposal");held(h,key);
+        });
+        test("partial adoption strict export revalidates size before publication",()->{
+            Home h=choosing();box(h,2).click();h.press("采用 1 张");h.emitBytes=3;h.filtered(false,cap(h));
+            check(h.observed.failed==1&&h.cr.inserts==0&&h.dialogText.contains("超过本张上限"),"cap bypass");
+        });
+        test("partial strict export publishes only adopted row, next pass is deduplicated",()->{
+            Home h=choosing();box(h,2).click();h.press("采用 1 张");h.emitBytes=2;h.press("选择「未超标」");inMemory(h);
+            h.press("开始另存 1 张");
+            check(h.cr.inserts==1&&h.observed.finished==1&&h.saved.containsKey(h.rehearsal.measuredKey(0))&&h.cr.events.contains("pending-hash"),"wrong save");
+            h.filtered(false,cap(h));check(h.cr.inserts==1&&h.observed.skipped==1,"duplicate save");
+        });
+        System.out.println("choose49: "+(runs-failures)+"/"+runs+" passed");
+        if(failures!=0||runs!=23)throw new AssertionError("incomplete selection suite "+runs);
+    }
+}

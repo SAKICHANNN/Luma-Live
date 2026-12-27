@@ -1,0 +1,22 @@
+{
+  "labels": {
+    "legacy": "0ab546643a4e8768931baa3ae6284f6482c78db9ffcddc0df9e9d4122b4ec212",
+    "picked": "fca7ac67883d7f8e522c4da4cef298b0398d8984b9c902da3ea5856f1fac502a",
+    "readback": "16d061c99de5881e95ecd23980acd6698cfcdb95220155a82448e540af7c0c0b",
+    "session": "cadc0164581249ce3f926e5152b754189a81b40efda74558cf98449b8332e9c7"
+  },
+  "sources": {
+    "Choose49.java.in": "b0b330a4f7af013dff02804b64fef2c4f0cc84609dd56ad3371f446f609a37d4",
+    "Picked50.java.in": "0e472853348f207294fd1bfd36a94ddb2bfddff644e7358296e02aecccf4bc50",
+    "Range46.java.in": "93dca2d1499bb7c8fe565eec7f10be1188160ab5880df9f7fc8b8bbc6b02ec53",
+    "Retry47.java.in": "69263464cd4e21ec236e6306d8c86bb4cad5206d9bf64cf99a5baddb5948fc0a",
+    "Session46.java.in": "9df991850a3693ab231d9b17f77bbe4730c63f64be38b8c3e4c9b715fb9ec691",
+    "Steps48.java.in": "7d799b97680536d17d3a812ccceae159b325aa1739a8a05ef685082aa47c88ed",
+    "Verify.java.in": "558492f9aff11b62abe9c912a91dbdf2662c13908a009c07cb1cfc48db0ae7f8",
+    "adapter.py": "3f361e3d8ca0fe14950ef312d232e02ac62a0972f54129302277cac799031b55",
+    "batch_safety44.py": "e148223809bf9056649a65fc53bcf35220b73eea02d9f0e0529d8c212c1db5b9",
+    "range46.py": "77ec5d02b154485e47f9cec84f78ca63872a389363507b023959005c6b3f18fc",
+    "run.py": "eb286d9b04b63dec27ea981756d9627a29fba29980fb02173d8968710a6d80e4",
+    "session46.py": "1cffb75a1420e80c8c21077b06e47e2ceac4019f506a82422e15412b9c7c34b0"
+  }
+}

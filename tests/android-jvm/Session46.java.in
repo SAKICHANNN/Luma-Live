@@ -1,0 +1,217 @@
+    static String id(Home h)throws Exception{return Home.key(Storage.sha(h.cr.initial),h.common);}
+    static Home prepared()throws Exception{
+        Home h=new Home();
+        h.live=new Live(h.cr.initial);
+        h.sourceHash=Storage.sha(h.live.data);
+        h.copy=new Live(Arrays.copyOf(h.cr.initial,3));
+        h.previewHash=Storage.sha(h.copy.data);
+        return h;
+    }
+    static void uncertain(Home h,boolean batch)throws Exception{
+        h.cr.throwAfterCommit=true;
+        h.cr.nullQuery=true;
+        if(batch){
+            h.batch(true,false);counts(h,0,0,1,1,1);
+            check(h.observed.details().startsWith("第 1 张")&&h.observed.attention==0,"first warning not prioritized");
+        }else{
+            h.publish();
+            check(h.dialogText.contains(h.cr.lastName)&&h.dialogText.contains("重新打开后"),"single notice missing");
+        }
+        check(h.cr.committed.size()==1&&h.cr.inserts==1&&h.db.rows.isEmpty()&&h.saved.isEmpty(),"first receipt");
+        check(h.files.awaiting(id(h)),"not in memory");
+    }
+    static void retry(boolean firstBatch,boolean retryBatch,boolean resume)throws Exception{
+        Home h=prepared();uncertain(h,firstBatch);
+        int enc=h.encoded;
+        if(retryBatch){h.batch(resume,false);counts(h,0,0,1,1,1);}
+        else{h.publish();check(h.status.value.contains("待确认"),"missing single status");}
+        check(h.cr.inserts==1&&h.encoded==enc&&h.saved.isEmpty()&&h.db.rows.isEmpty(),"retry wrote or encoded");
+        h.cr.nullQuery=false;
+        if(retryBatch){
+            h.batch(resume,false);counts(h,0,2,0,0,1);
+            check(h.observed.recovered==1,"not counted as recovered");
+        }else{
+            h.publish();
+            check(h.status.value.contains("已核实")&&h.viewed==0,"verification should not launch another app");
+        }
+        check(h.db.rows.size()==(retryBatch&&resume?1:0),"wrong history scope");
+        check(h.cr.inserts==1&&h.encoded==enc&&!h.files.awaiting(id(h))&&h.samePreview(h.saved.get(id(h))),"wrong reconciliation");
+        h.publish();check(h.cr.inserts==1&&h.viewed==1,"existing copy not reused");
+    }
+    static void blocked(String condition)throws Exception{
+        Home h=prepared();uncertain(h,true);h.cr.nullQuery=false;
+        switch(condition){
+            case "trash":h.cr.committedTrashed=true;break;
+            case "mismatch":h.cr.badCommitDigest=true;break;
+            case "missing":h.cr.data.remove(h.cr.committed.iterator().next());break;
+            case "pending":h.cr.nullPending=true;break;
+            case "empty":h.cr.emptyQuery=true;break;
+            case "denied":h.cr.queryFails=true;break;
+            default:throw new AssertionError();
+        }
+        h.publish(true);h.publish();h.batch(true,false);
+        check(h.observed.attention==0&&h.observed.failed==1&&h.observed.rest()==1,"continued after uncertainty");
+        check(h.files.awaiting(id(h))&&h.cr.inserts==1&&h.cr.deletes==0&&h.db.rows.isEmpty()&&h.saved.isEmpty(),"retried blindly");
+        try{
+            h.files.publish(id(h),h.cr.first,h.sourceHash,h.copy,()->false);
+            throw new AssertionError("writer ignored unresolved receipt");
+        }catch(Storage.Uncertain expected){check(expected.receipt.name.equals(h.cr.lastName),"wrong receipt");}
+    }
+    static void many(int bad)throws Exception{
+        Home h=prepared();
+        h.items.clear();
+        for(int i=0;i<bad+2;i++)h.items.add(h.cr.first);
+        h.cr.failuresBeforeUncertain=bad;
+        h.cr.throwAfterCommit=true;h.cr.queryFails=true;
+        h.batch(true,false);
+        counts(h,0,0,bad+1,1,1);
+        BatchStats s=h.observed;
+        String row="第 "+(bad+1)+" 张";
+        check(s.attention==bad&&s.title(false).contains(row+"待确认")&&s.details().startsWith(row),"wrong item");
+        check(h.dialogText.startsWith(row)&&h.dialogText.indexOf(h.cr.lastName)>=0&&
+            h.dialogText.indexOf(h.cr.lastName)<h.dialogText.indexOf("bad row 1"),"warning buried");
+        check(h.dialogText.contains("bad row 10")&&!h.dialogText.contains("bad row 11"),"ordinary cap");
+        check(h.neutralText.equals("查看"+row)&&h.cr.sourceReads==bad+1,"did not stop or locate");
+        h.neutral.run(null,null);
+        check(h.index==bad,"wrong navigation");
+    }
+    public static void main(String[] args){
+        for(boolean start:List.of(true,false))for(boolean next:List.of(true,false))
+            for(boolean resume:next?List.of(true,false):List.of(false))
+                test((start?"batch":"single")+" to "+(next?"batch resume="+resume:"single")+" retry and recover",()->retry(start,next,resume));
+        for(int bad:List.of(10,11,31))test("prioritized after "+bad+" errors incl navigation",()->many(bad));
+        test("actual batch: oversize then 11 failures then uncertain row 13 with late cancel",()->{
+            Home h=prepared();
+            for(int i=0;i<12;i++)h.items.add(h.cr.second);
+            h.individual.put(h.cr.second,new int[]{1});
+            h.cr.hook=step->{
+                if(step.equals("published")&&h.cr.inserts==1)h.cr.failuresBeforeUncertain=11;
+                if(step.equals("inserted")&&h.cr.inserts==2){h.cr.throwAfterCommit=true;h.cr.queryFails=true;}
+                if(step.equals("published")&&h.cr.inserts==2)h.cancel();
+            };
+            try{Codec.limit=2;h.batch(true,false);}finally{Codec.limit=10;}
+            counts(h,1,0,12,1,2);
+            check(h.cancelled&&h.observed.over==1&&h.observed.attention==12&&h.cr.sourceReads==13,"wrong stop");
+            check(h.dialogText.startsWith("第 13 张")&&h.dialogText.contains(h.cr.lastName)&&h.neutralText.equals("查看第 13 张"),"wrong warning");
+            check(h.saved.size()==1&&h.saved.containsKey(id(h))&&h.db.rows.size()==1,"lost previous confirmed receipt");
+            h.neutral.run(null,null);check(h.index==12,"wrong row");
+        });
+        test("refused publication stops current batch without retaining deleted pending receipt",()->{
+            Home h=prepared();h.cr.rejectBeforeCommit=true;h.batch(true,false);
+            counts(h,0,0,1,1,0);
+            check(h.cr.deletes==1&&!h.files.awaiting(id(h))&&h.cr.sourceReads==1,"cleanup or stop");
+        });
+        for(String issue:List.of("trash","mismatch","missing","pending","empty","denied"))
+            test("verification blocks "+issue,()->blocked(issue));
+        test("prior oversize and errors cannot displace uncertainty",()->{
+            BatchStats s=new BatchStats(16,false);
+            s.record(0,"a",20,14,new int[]{0});
+            for(int i=1;i<=12;i++)s.error(i,"ordinary");
+            s.uncertain(13,"terminal");
+            check(s.over==1&&s.attention==13&&s.rest()==2&&s.details().startsWith("第 14 张  ·  terminal")&&
+                s.details().contains("第 1 张")&&s.title(true).contains("已保存 1 张"),"oversize won");
+        });
+        test("older receipt kept during unresolved voluntary second export",()->{
+            Home h=prepared();h.publish();Storage.Receipt a=h.saved.get(id(h));
+            h.copy=new Live(new byte[]{9,8,7});h.previewHash=Storage.sha(h.copy.data);
+            h.publish();check(h.cr.inserts==1&&h.positive!=null,"missing confirmation");
+            h.cr.throwAfterCommit=true;
+            h.cr.hook=step->{if(step.equals("published"))h.cr.nullQuery=true;};
+            h.positive.run(null,null);
+            check(h.cr.inserts==2&&h.saved.get(id(h))==a&&h.files.awaiting(id(h)),"old evidence lost");
+            h.batch(true,false);
+            check(h.cr.inserts==2&&h.saved.get(id(h))==a&&h.observed.failed==1,"bypassed unresolved");
+            h.cr.nullQuery=false;
+            h.publish();check(h.samePreview(h.saved.get(id(h)))&&h.cr.inserts==2&&h.cr.committed.contains(a.uri),"failed to resolve second copy");
+        });
+        test("explicit second copy verifies old receipt before writing",()->{
+            Home h=prepared();h.publish();Storage.Receipt a=h.saved.get(id(h));
+            h.copy=new Live(new byte[]{9,8});h.previewHash=Storage.sha(h.copy.data);
+            h.publish();h.cr.nullPending=true;h.positive.run(null,null);
+            check(h.cr.inserts==1&&h.saved.get(id(h))==a,"blind duplicate");
+            h.cr.nullPending=false;h.publish();h.positive.run(null,null);
+            check(h.cr.inserts==2&&h.cr.deletes==0&&h.samePreview(h.saved.get(id(h))),"intentional second copy blocked");
+        });
+        test("positive pending rollback leaves no false lock",()->{
+            Home h=prepared();h.cr.rejectBeforeCommit=true;h.publish();
+            check(h.cr.deletes==1&&!h.files.awaiting(id(h))&&h.saved.isEmpty(),"false lock");
+            h.cr.rejectBeforeCommit=false;h.publish();
+            check(h.cr.committed.size()==1&&h.saved.size()==1,"cannot retry clean rollback");
+        });
+        test("trial reads no receipt and ignores unresolved row",()->{
+            Home h=prepared();uncertain(h,false);int queries=h.cr.stateQueries;
+            h.batch(false,true);counts(h,1,1,0,0,1);
+            check(h.cr.stateQueries==queries&&h.files.awaiting(id(h))&&h.db.rows.isEmpty(),"trial touched recovery");
+        });
+        test("different recipe independent; original session guard survives",()->{
+            Home h=prepared();uncertain(h,false);h.options=new int[]{1};h.cr.throwAfterCommit=false;
+            h.cr.nullQuery=false;h.publish();
+            check(h.cr.inserts==2&&h.files.awaiting(id(h))&&h.saved.size()==1,"wrong recipe scope");
+            h.cr.nullQuery=true;h.options=h.common;h.publish();
+            check(h.cr.inserts==2&&h.files.awaiting(id(h)),"lost unresolved");
+            check(!new Storage(h).awaiting(id(h))&&h.db.rows.isEmpty(),"leaked to next session");
+        });
+        test("different source with same recipe independent",()->{
+            Home h=prepared();uncertain(h,false);h.index=1;
+            h.cr.data.put(h.cr.second,new byte[]{1,2,3,4,5});h.sourceHash=Storage.sha(h.cr.data.get(h.cr.second));
+            h.cr.throwAfterCommit=false;h.cr.nullQuery=false;h.publish();
+            check(h.cr.inserts==2&&h.files.awaiting(id(h))&&h.saved.size()==1,"wrong source scope");
+        });
+        test("changed source refused on single",()->{
+            Home h=prepared();h.cr.swapped=true;h.publish();
+            check(h.cr.inserts==0&&h.status.value.contains("原片已变化"),"source drift");
+        });
+        for(boolean cancel:List.of(true,false))test("old preview retained, explicit "+(cancel?"cancellation":"failure"),()->{
+            Home h=prepared();Live old=h.copy;
+            h.badEncoding=!cancel;h.cancelOnPreview=cancel;
+            h.preparePreview(new int[]{1},null,true);
+            check(h.copy==old&&h.options==h.common&&h.status.value.contains("上次预览")&&h.cr.inserts==0,"stale preview not identified");
+        });
+        test("adoption success still only updates preview",()->{
+            Home h=prepared();Live old=h.copy;h.preparePreview(new int[]{1},null,true);
+            check(h.copy!=old&&h.options[0]==1&&h.cr.inserts==0,"unexpected adoption behavior");
+        });
+        System.out.println("session46: "+(runs-failures)+"/"+runs+" passed");
+        if(failures!=0||runs!=28)throw new AssertionError("incomplete suite");
+    }
+}
+// ---
+    final Executor worker=Runnable::run;
+    boolean cancellable,originalShown,badEncoding,cancelOnPreview;
+    int[] options=common,resultStats;
+    int intact,viewed;
+    Live live,copy;
+    byte[] sourceHash;
+    Bitmap before,after;
+    final Scroll scroll=new Scroll();
+    final int MODE=0;
+    String dialogText="",neutralText="";
+    AlertDialog.Builder.Fn neutral,positive;
+    boolean isDestroyed(){return closed;}
+    void update(){}
+    void startActivity(Intent intent){viewed++;}
+    String mb(int bytes){return String.valueOf(bytes);}
+    int target(int[] plan,int length){return Codec.target(plan,length);}
+    void apply(int[] plan,boolean single){options=plan;}
+    Bitmap preview(Live output,int scale){if(cancelOnPreview)cancel();return new Bitmap();}
+// ---
+class Bitmap {}
+class Scroll {void smoothScrollTo(int x,int y){}}
+class Intent {
+    static final int ACTION_VIEW=1,FLAG_GRANT_READ_URI_PERMISSION=2;
+    Intent(int action){}
+    Intent setDataAndType(Uri uri,String type){return this;}
+    Intent addFlags(int flags){return this;}
+}
+class ActivityNotFoundException extends RuntimeException {}
+class AlertDialog {static class Builder {
+    interface Fn {void run(Object a,Object b);}
+    final Home h;
+    Builder(Home h){this.h=h;h.neutral=null;h.positive=null;h.neutralText="";}
+    Builder setTitle(String s){return this;}
+    Builder setMessage(String s){h.dialogText=s;return this;}
+    Builder setPositiveButton(String s,Fn f){h.positive=f;return this;}
+    Builder setNeutralButton(String s,Fn f){h.neutralText=s;h.neutral=f;return this;}
+    Builder setNegativeButton(String s,Fn f){return this;}
+    void show(){}
+}}

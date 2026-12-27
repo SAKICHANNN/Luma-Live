@@ -1,0 +1,278 @@
+    static int[] plan(int mode,int target){
+        int[] recipe=new int[17];recipe[0]=target;recipe[1]=mode;return recipe;
+    }
+    static Home mix(){
+        Home h=new Home();
+        h.common=plan(0,2);h.options=h.common;
+        for(int i=3;i<=5;i++){Uri uri=new Uri(i);h.items.add(uri);h.cr.data.put(uri,h.cr.initial.clone());}
+        h.individual.put(h.cr.second,plan(2,1));
+        h.individual.put(new Uri(3),plan(1,3));
+        int[] failed=plan(0,3);failed[10]=99;h.individual.put(new Uri(4),failed);
+        // Row 5 duplicates row 1. Successful rows are over, fixed and exactly at target.
+        return h;
+    }
+    static Home measured(){
+        Home h=mix();h.batch(false,true);counts(h,3,1,1,0,0);
+        check(h.rehearsal!=null&&h.observed.over==1&&h.negative!=null,"trial not available");
+        check(h.db.reads==0&&h.db.writes==0&&h.prefs.writes==0&&h.cr.inserts==0,"trial caused persistence");
+        return h;
+    }
+    static BatchTrial.Selection cap(Home h){return h.rehearsal.new Selection(BatchTrial.Scope.CAPPED);}
+    static BatchTrial.Selection all(Home h){return h.rehearsal.new Selection(BatchTrial.Scope.PASSED);}
+    static void refused(Home h,BatchTrial.Selection scope){
+        int reads=h.cr.sourceReads,enc=h.encoded,prefs=h.prefs.writes;
+        h.filtered(true,scope);
+        check(h.cr.sourceReads==reads&&h.cr.inserts==0&&h.encoded==enc&&prefs==h.prefs.writes,"empty or invalid selection fell back");
+    }
+    static void assertFilteredError(Home h,String reason){
+        h.filtered(true,cap(h));counts(h,0,0,1,0,0);
+        check(h.cr.inserts==0&&h.observed.attention==2&&h.neutralText.equals("查看第 3 张")&&
+            h.dialogText.contains(reason)&&h.db.rows.isEmpty(),"error or numbering: "+h.dialogText);
+        h.neutral.run(null,null);check(h.index==2,"filtered navigation");
+    }
+    public static void main(String[] args){
+        test("real filter sheet requires second confirmation and exact count",()->{
+            Home h=measured();h.negative.run(null,null);
+            check(h.sheet.showing&&h.text().contains("试算通过  ·  3 张")&&h.text().contains("未超标  ·  1 张"),"wrong choices");
+            h.press("选择「未超标」");
+            check(h.text().contains("原选 5 张  ·  拟另存 1 张  ·  筛除 4 张")&&h.text().contains("Pictures/Luma")&&
+                h.text().contains("严守上限")&&h.cr.inserts==0&&h.prefs.writes==0,"confirmation");
+            h.press("更换范围");h.press("选择「试算通过」");
+            check(h.text().contains("原选 5 张  ·  拟另存 3 张  ·  筛除 2 张")&&h.text().contains("按画质"),"all passed confirmation");
+            h.press("取消");check(!h.sheet.showing&&h.cr.inserts==0&&h.prefs.writes==0,"cancel saved");
+            h.confirmBatch();h.press("选择「未超标」");
+            Button start=h.find("开始另存 1 张");start.click();start.click();
+            counts(h,1,0,0,0,1);
+            check(h.cr.sourceReads==6&&h.prefs.writes==1&&h.observed.total==1&&h.db.rows.isEmpty(),"wrong batch");
+            check(h.dialogText.contains("筛除 4 张"),"missing filtered summary");
+        });
+        test("explicit route to original all-items confirmation is non-writing",()->{
+            Home h=measured();h.confirmBatch();h.press("重新试算或处理全部");
+            check(h.allPrompts==1&&h.cr.inserts==0&&h.prefs.writes==0,"all shortcut writes");
+        });
+        test("detached confirmation cannot be replayed after range change",()->{
+            Home h=measured();h.confirmBatch();h.press("选择「试算通过」");Button old=h.find("开始另存");
+            h.press("更换范围");h.press("选择「未超标」");old.click();
+            check(h.cr.inserts==0&&h.prefs.writes==0&&h.sheet.showing,"detached scope submitted");
+            h.press("开始另存 1 张");counts(h,1,0,0,0,1);
+        });
+        test("cancel during second encode preserves first receipt and the trial",()->{
+            Home h=measured();BatchTrial trial=h.rehearsal;h.stopOnEncode=h.encoded+2;
+            h.filtered(true,all(h));counts(h,1,0,0,2,1);
+            check(h.cancelled&&h.rehearsal==trial&&h.saved.size()==1&&h.db.rows.size()==1,"first receipt lost");
+            h.filtered(true,all(h));counts(h,2,1,0,0,3);
+            check(h.cr.inserts==3&&h.db.rows.size()==3,"duplicate on continuation");
+        });
+        for(boolean published:List.of(true,false))test("cancel filtered at "+(published?"publication":"pending readback"),()->{
+            Home h=measured();BatchTrial trial=h.rehearsal;
+            h.cr.hook=event->{if(event.equals(published?"published":"pending-hash"))h.cancel();};
+            h.filtered(true,cap(h));counts(h,published?1:0,0,0,published?0:1,published?1:0);
+            check(h.cancelled&&h.rehearsal==trial&&h.saved.size()==(published?1:0)&&h.db.rows.size()==h.saved.size(),"cancel receipt");
+            h.cr.hook=event->{};h.filtered(true,cap(h));counts(h,published?0:1,published?1:0,0,0,1);
+            check(h.cr.deletes==(published?0:1)&&h.cr.committed.size()==1,"wrong pending rollback");
+        });
+        test("passed includes fixed and approximate overshoot, excludes failed and duplicate",()->{
+            Home h=measured();h.filtered(true,all(h));counts(h,3,0,0,0,3);
+            check(h.db.rows.size()==3&&h.observed.over==1&&h.observed.total==3&&h.cr.sourceReads==8,"passed policy");
+            check(h.saved.containsKey(Home.key(Storage.sha(h.cr.initial),h.common)),"modified recipe");
+            h.filtered(true,cap(h));counts(h,0,1,0,0,3);
+        });
+        test("capped export honors ordinary recipe and resumption key",()->{
+            Home h=new Home();h.common=plan(0,9);h.options=h.common;h.common[11]=50;
+            h.batch(false,true);check(cap(h).size()==1,"ratio at equality");
+            h.filtered(true,cap(h));counts(h,1,0,0,0,1);
+            String id=Home.key(Storage.sha(h.cr.initial),h.common);
+            check(h.common[1]==0&&h.saved.containsKey(id)&&h.db.rows.containsKey(SavedCopies.identity(id)),"recipe mutated");
+            h.saved.clear();int enc=h.encoded;h.filtered(true,cap(h));counts(h,0,1,0,0,1);
+            check(h.observed.recovered==1&&h.encoded==enc,"resume failed");
+        });
+        test("ratio floors fractional byte, cannot select zero",()->{
+            Home h=new Home();h.common=plan(0,9);h.common[11]=49;h.batch(false,true);
+            check(cap(h).size()==0&&all(h).size()==1,"ratio was rounded up");
+            h.confirmBatch();check(!h.find("没有符合条件").enabled,"empty CTA enabled");
+            refused(h,cap(h));refused(h,null);
+        });
+        test("stopped trial includes completed items only",()->{
+            Home h=mix();h.stopOnEncode=2;h.batch(false,true);counts(h,1,0,0,4,0);
+            check(all(h).size()==1&&cap(h).size()==0,"unmeasured entered set");
+            h.filtered(false,all(h));counts(h,1,0,0,0,1);
+        });
+        test("new all-failed trial revokes earlier successful results",()->{
+            Home h=measured();BatchTrial.Selection old=all(h);h.badEncoding=true;h.batch(false,true);
+            check(h.rehearsal==null&&h.negative==null,"empty result exposed");
+            refused(h,old);
+        });
+        test("stale identical trial replay refused",()->{
+            Home h=measured();BatchTrial.Selection old=cap(h);h.batch(false,true);refused(h,old);
+        });
+        test("stale confirmation after new trial cannot write",()->{
+            Home h=measured();h.confirmBatch();h.press("选择「未超标」");Button old=h.find("开始另存");
+            h.batch(false,true);old.click();check(h.cr.inserts==0&&h.prefs.writes==0,"replayed confirm");
+        });
+        test("real picker cancelled versus successful same URI reselection",()->{
+            Home h=measured();BatchTrial.Selection old=all(h);Intent intent=new Intent(1);intent.clip=new ClipData(h.items);
+            h.onActivityResult(10,0,intent);check(h.rehearsal!=null,"cancel invalidated");
+            h.onActivityResult(10,h.RESULT_OK,intent);check(h.rehearsal==null&&h.individual.isEmpty(),"reselected session retained");
+            refused(h,old);
+        });
+        test("parameter apply then restore does not revive old sheet",()->{
+            Home h=measured();BatchTrial.Selection old=all(h);int[] initial=h.common.clone();
+            h.apply(plan(0,10),false);h.apply(initial,false);check(h.rehearsal==null,"restored stale result");refused(h,old);
+        });
+        test("real preview adoption invalidates changed item scope",()->{
+            Home h=measured();BatchTrial.Selection old=all(h);
+            h.live=new Live(h.cr.initial);h.sourceHash=Storage.sha(h.cr.initial);
+            h.preparePreview(plan(0,5),null,true);check(h.rehearsal==null&&h.individual.containsKey(h.cr.first),"adoption retained old trial");
+            refused(h,old);
+        });
+        test("preview regeneration without apply leaves measurement intact",()->{
+            Home h=measured();BatchTrial current=h.rehearsal;
+            h.live=new Live(h.cr.initial);h.sourceHash=Storage.sha(h.cr.initial);
+            h.preparePreview(h.options,null,false);check(h.currentTrial(current),"same settings lost");
+        });
+        test("URI sequence change refused",()->{
+            Home h=measured();BatchTrial.Selection old=cap(h);Collections.swap(h.items,0,1);refused(h,old);
+        });
+        test("unselected plan hidden field still bound",()->{
+            Home h=measured();BatchTrial.Selection old=cap(h);h.individual.get(new Uri(4))[16]++;refused(h,old);
+        });
+        test("wrong activity and destroyed session refused",()->{
+            Home h=measured();BatchTrial.Selection old=cap(h);Home fresh=measured();refused(fresh,old);h.closed=true;refused(h,old);
+        });
+        test("source SHA changed after rehearsal before encode",()->{
+            Home h=measured();h.cr.data.get(new Uri(3))[0]^=1;int enc=h.encoded;
+            assertFilteredError(h,"原片或设置");check(h.encoded==enc,"encoded changed input");
+        });
+        test("source SHA changed after filtered encode before write",()->{
+            Home h=measured();h.cr.swapped=true;assertFilteredError(h,"原片已变化");
+        });
+        test("same byte count with different output digest refused",()->{
+            Home h=measured();h.changeDigest=true;assertFilteredError(h,"试算不一致");
+        });
+        test("smaller output also refused",()->{
+            Home h=measured();h.emitBytes=2;assertFilteredError(h,"试算不一致");
+        });
+        test("one byte over hard cap refused",()->{
+            Home h=measured();h.emitBytes=4;assertFilteredError(h,"超过本张上限 1 字节");
+        });
+        for(boolean trial:List.of(true,false))test("exact one-byte excess visible in "+(trial?"trial":"export")+" despite rounded MB",()->{
+            int[] recipe=plan(0,3000000);BatchStats s=new BatchStats(3,trial);
+            s.record(0,"one",5000000,3000001,recipe);
+            s.record(1,"equal",5000000,3000000,recipe);
+            s.record(2,"fixed",5000000,3000001,plan(2,3000000));
+            String details=s.details();
+            check(s.over==1&&details.contains("合计多 1 字节")&&details.contains("3,000,001 字节，超出 1 字节")&&
+                !details.contains("第 2 张")&&!details.contains("第 3 张"),details);
+        });
+        test("overflow sum uses all results including hidden rows and remains 64-bit",()->{
+            BatchStats s=new BatchStats(64,true);
+            for(int i=0;i<64;i++)s.record(i,"case"+i,80000000,70000000,plan(0,3000000));
+            check(s.details().contains("4,288,000,000 字节")&&s.details().contains("第 8 张")&&
+                !s.details().contains("第 9 张")&&s.details().contains("前 8 张"),"overflow or truncated excess");
+        });
+        test("single preview shows exact one byte and no rounded zero delta",()->{
+            Home h=new Home();h.live=new Live(new byte[5000000]);h.sourceHash=Storage.sha(h.live.data);
+            h.options=h.common=plan(0,3000000);h.emitBytes=3000001;
+            h.preparePreview(h.options,null,false);
+            check(h.status.value.contains("高于目标 1 字节")&&!h.status.value.contains("0.00 MB"),h.status.value);
+        });
+        test("changed output in passed mode refused for all rows",()->{
+            Home h=measured();h.changeDigest=true;h.filtered(false,all(h));counts(h,0,0,3,0,0);
+        });
+        test("older verified result different from trial not counted or replaced",()->{
+            Home h=measured();byte[] old={1,2};h.cr.data.put(h.cr.previous,old);
+            String id=Home.key(Storage.sha(h.cr.initial),h.individual.get(new Uri(3)));
+            Storage.Receipt receipt=new Storage.Receipt(h.cr.previous,"prior",Storage.sha(old));h.saved.put(id,receipt);
+            assertFilteredError(h,"已有副本");check(h.saved.get(id)==receipt&&h.cr.data.get(h.cr.previous)==old,"old receipt lost");
+        });
+        test("filtered uncertainty beats earlier warnings and addresses original row",()->{
+            Home h=measured();h.cr.nullQuery=true;h.cr.throwAfterCommit=true;h.filtered(true,cap(h));counts(h,0,0,1,0,1);
+            check(h.observed.attention==2&&h.dialogText.startsWith("第 3 张")&&h.dialogText.contains(h.cr.lastName),"wrong item");
+            h.filtered(true,cap(h));counts(h,0,0,1,0,1);check(h.cr.inserts==1&&h.db.rows.isEmpty(),"blind retry");
+            h.cr.nullQuery=false;h.filtered(true,cap(h));counts(h,0,1,0,0,1);check(h.db.rows.size()==1,"recovery");
+        });
+        test("full export remains distinct and runs every item",()->{
+            Home h=measured();h.batch(false,false);counts(h,3,1,1,0,3);check(h.observed.total==5&&h.cr.sourceReads==10,"all route narrowed");
+        });
+        System.out.println("range46: "+(runs-failures)+"/"+runs+" passed");
+        if(failures!=0||runs!=33)throw new AssertionError("incomplete range suite "+runs);
+    }
+}
+// ---
+    int emitBytes=3,stopOnEncode=-1,allPrompts;
+    boolean changeDigest;
+    final int RESULT_OK=-1;
+    static final int INK=0;
+    final Prefs prefs=new Prefs();
+    Dialog sheet;
+    void confirmAll(){allPrompts++;}
+    void reset(){copy=null;}
+    int dp(int px){return px;}
+    LinearLayout stack(boolean row){return new LinearLayout();}
+    LinearLayout panel(){return stack(false);}
+    void add(LinearLayout parent,Label view,int height,int gap){parent.children.add(view);}
+    Label label(String text,int size,boolean bold){Label l=new Label();l.value=text;return l;}
+    Button button(String name,Consumer<Button> f){return new Button(name,f);}
+    void style(Button b,boolean accent){}
+    String text(){return sheet.root.labels().stream().map(l->l.value).toList().toString();}
+    Button find(String label){
+        for(Label l:sheet.root.labels())if(l instanceof Button b&&b.value.startsWith(label))return b;
+        throw new AssertionError("button missing "+label+" "+text());
+    }
+    void press(String label){find(label).click();}
+// ---
+class Prefs {
+    int writes;boolean resume;
+    Prefs edit(){return this;}
+    Prefs putBoolean(String key,boolean flag){resume=flag;return this;}
+    Prefs putString(String key,String value){return this;}
+    boolean getBoolean(String key,boolean def){return resume;}
+    void apply(){writes++;}
+}
+class ClipData {
+    final List<Uri> items;ClipData(List<Uri> all){items=List.copyOf(all);}
+    int getItemCount(){return items.size();}
+    record Item(Uri getUri){}
+    Item getItemAt(int i){return new Item(items.get(i));}
+}
+class Button extends Label {
+    Consumer<Button> f;
+    Button(String s,Consumer<Button> click){value=s;f=click;}
+    void click(){if(enabled)f.accept(this);}
+    void setSingleLine(boolean single){if(single)throw new AssertionError("wrapped labels required");}
+    void setMinHeight(int n){} void setPadding(int a,int b,int c,int d){}
+}
+class CheckBox extends Button {
+    boolean checked;CheckBox(Home h){super("",null);}
+    boolean isChecked(){return checked;} void setChecked(boolean v){checked=v;}
+    void setTextColor(int v){}void setTextSize(int n){}
+}
+class LinearLayout extends Label {
+    static class LayoutParams {LayoutParams(int w,int h,int fraction){}}
+    final List<Label> children=new ArrayList<>();
+    void addView(Label l,LayoutParams... params){children.add(l);}
+    void removeAllViews(){children.clear();}
+    void setBackground(Object o){}
+    List<Label> labels(){
+        List<Label> all=new ArrayList<>();
+        for(Label c:children)if(c instanceof LinearLayout group)all.addAll(group.labels());else all.add(c);
+        return all;
+    }
+}
+class ScrollView extends LinearLayout {ScrollView(Home h){}void scrollTo(int x,int y){}}
+class Dialog {
+    boolean showing;LinearLayout root;
+    Dialog(Home h,int style){h.sheet=this;}
+    boolean isShowing(){return showing;}
+    void show(){showing=true;}void dismiss(){showing=false;}
+    void setTitle(String label){}void setContentView(LinearLayout view){root=view;}
+    Dialog getWindow(){return this;}void setDimAmount(float opacity){}void setBackgroundDrawable(Object bg){}
+}
+class Sheet {Sheet(Object... args){}}
+class GradientDrawable {
+    enum Orientation{TL_BR}
+    GradientDrawable(Orientation o,int[] c){}
+    void setCornerRadius(int r){}void setStroke(int w,int c){}
+}
+class Color {static final int WHITE=1,TRANSPARENT=0;}
+class ColorDrawable {ColorDrawable(int c){}}

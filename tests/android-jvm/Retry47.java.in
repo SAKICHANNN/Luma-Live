@@ -1,0 +1,222 @@
+    static void retry(Home h,int bytes){
+        h.confirmBatch();h.press("只重试超标项");h.emitBytes=bytes;h.press("开始重试");
+    }
+    static Home pair(){
+        Home h=new Home();h.common=h.options=plan(0,2);
+        h.cr.data.put(h.cr.second,new byte[]{6,5,4,3,2,1});
+        h.batch(false,true);
+        check(h.rehearsal.overCount()==2,"pair setup");return h;
+    }
+    static void untouched(Home h,BatchTrial prior){
+        check(h.rehearsal==prior&&h.individual.isEmpty()&&h.options==h.common,"original plans or trial lost");
+        inMemory(h);
+    }
+    static void inMemory(Home h){
+        check(h.cr.inserts==0&&h.cr.writes==0&&h.cr.deletes==0&&h.db.reads==0&&h.db.writes==0&&h.prefs.writes==0&&
+            h.saved.isEmpty(),"retry touched persistence");
+    }
+    static void noChoice(Home h){
+        check(!h.text().contains("采用 1 张")&&!h.text().contains("采用 2 张"),"offered unsuitable candidates");
+    }
+    static void many(){
+        Home h=new Home();
+        h.common=h.options=Codec.defaults();h.common[0]=2000000;h.common[12]=5;
+        h.items.clear();
+        for(int i=1;i<=26;i++){
+            Uri u=new Uri(i);h.items.add(u);h.cr.data.put(u,new byte[]{(byte)i,0,1,2,3,4});
+        }
+        int[] own=h.common.clone();own[9]=2;h.individual.put(new Uri(17),own);
+        h.emitBytes=2000000;h.varySize=true;h.batch(false,true);
+        check(h.rehearsal.overCount()==8&&cap(h).size()==18&&h.encoded==26,"8/26 fixture");
+        BatchTrial prior=h.rehearsal;BatchTrial.Selection old=cap(h);
+        h.varySize=false;retry(h,2000000);
+        check(h.text().contains("超标 8 张  ·  可采用 8 张")&&h.encoded==34&&h.cr.sourceReads==34,h.text());
+        check(h.rehearsal==prior&&cap(h).size()==18&&h.individual.size()==1,"premature use");
+        Button button=h.find("采用 8 张");button.click();button.click();
+        check(h.cr.sourceReads==42&&h.encoded==34&&h.individual.size()==9&&h.individual.get(new Uri(17))==own,"scope or duplicate apply");
+        check(h.rehearsal!=prior&&prior.overCount()==8&&cap(h).size()==26&&all(h).bytes==52000000L&&
+              h.text().contains("未超标  ·  26 张")&&!h.text().contains("只重试超标项"),"post-retry filters");
+        check(h.common[14]==0&&h.options[14]==SizeRule.SHORT&&h.options[12]==5&&h.singleSetting(),"selection not refreshed");
+        inMemory(h);refused(h,old);
+    }
+    public static void main(String[] args){
+        original();runs=failures=0;
+        test("8 of 26 over by one byte at 2 MB, exactly 8 retry encodes and 8 adoption reads",BatchSafety44::many);
+        test("retry default and cancellation",()->{
+            Home h=measured();BatchTrial original=h.rehearsal;h.confirmBatch();
+            h.press("只重试超标项");check(h.editor().value.equals("1536"),"default");
+            h.emitBytes=2;h.press("开始重试");check(h.text().contains("可采用 1 张"),h.text());
+            h.press("取消");check(h.rehearsal==original&&cap(h).size()==1,"cancelled result mutated original");
+        });
+        test("fixed, failed, duplicate and previously capped measurements survive adoption",()->{
+            Home h=measured();BatchTrial prior=h.rehearsal;int reads=h.cr.sourceReads,enc=h.encoded;
+            Live preview=h.copy=new Live(h.cr.initial);h.live=preview;h.sourceHash=Storage.sha(preview.data);
+            h.trials=new Trials();retry(h,2);h.press("采用 1 张");
+            check(h.cr.sourceReads==reads+2&&h.encoded==enc+1&&cap(h).size()==2&&all(h).size()==3,"scope");
+            check(h.copy==null&&h.trials==null&&h.options==h.individual.get(h.cr.first)&&h.options[15]==1536,"visible settings");
+            check(h.individual.size()==4&&h.common[14]==0&&h.currentTrial(h.rehearsal),"other exceptions");
+            for(int i=1;i<5;i++)check(Arrays.equals(h.rehearsal.plan(i),prior.plan(i)),"modified other recipe");
+            check(prior.over(0)&&h.rehearsal.bytes(1)==3&&h.rehearsal.bytes(2)==3,"other measurements");
+            inMemory(h);
+        });
+        test("unchanged selected photo keeps preview and settings",()->{
+            Home h=measured();h.index=1;h.options=h.individual.get(h.cr.second);
+            Live preview=h.copy=new Live(h.cr.initial);int[] plan=h.options;
+            retry(h,2);h.press("采用 1 张");check(h.copy==preview&&h.options==plan,"other preview reset");inMemory(h);
+        });
+        test("no entry for entirely successful capped trial",()->{
+            Home h=new Home();h.common=h.options=plan(0,3);h.batch(false,true);h.confirmBatch();
+            check(!h.text().contains("只重试超标项"),"unnecessary entry");
+        });
+        test("no entry for fixed quality or strict-only trial",()->{
+            Home h=new Home();h.common=h.options=plan(2,1);h.individual.put(h.cr.second,plan(1,2));
+            h.batch(false,true);h.confirmBatch();check(!h.text().contains("只重试超标项"),"entered non-approximate");
+        });
+        for(int locked:new int[]{1,2,3})test("locked photos not opened "+locked,()->{
+            Home h=new Home();h.common=h.options=plan(0,2);h.common[2]=locked;h.batch(false,true);
+            int reads=h.cr.sourceReads,enc=h.encoded;BatchTrial original=h.rehearsal;retry(h,2);
+            check(h.cr.sourceReads==reads&&h.encoded==enc&&h.text().contains("锁定 1 张"),"locked item touched");
+            noChoice(h);untouched(h,original);
+        });
+        for(int edge:new int[]{1536,2048,2049})test("no reduction against old actual even pixels "+edge,()->{
+            Home h=new Home();h.common=h.options=plan(0,2);h.common[13]=edge;h.batch(false,true);
+            BatchTrial prior=h.rehearsal;int enc=h.encoded;retry(h,2);
+            check(enc==h.encoded&&h.text().contains("未再缩小 1 张"),"would upscale or no change");
+            noChoice(h);untouched(h,prior);
+        });
+        for(int mode=0;mode<4;mode++){
+            int k=mode;
+            test("rule "+k+" preserves bitfields, ratio, audio, locks, codec settings",()->{
+                Home h=new Home();h.common=h.options=Codec.defaults();h.common[11]=49;h.common[2]=12;
+                h.common[12]=k%2==0?5:7;h.common[13]=3000;
+                int[] before=h.common.clone();
+                h.batch(false,true);h.confirmBatch();h.press("只重试超标项");
+                String[] names={"短边","长边","边长比例","总像素"};String[] values={"1536","2560","75","4"};
+                h.press(names[k]);check(h.editor().value.equals(values[k]),"default value");
+                h.toggle().setChecked(k%2==0);h.emitBytes=2;h.press("开始重试");h.press("采用 1 张");
+                int[] expected=before.clone();expected[12]=k%2==0?7:5;expected[13]=k==1?2560:0;
+                expected[14]=new int[]{2,0,3,4}[k];expected[15]=new int[]{1536,0,75000,4000}[k];
+                check(Arrays.equals(before,h.common)&&Arrays.equals(h.options,expected)&&h.rehearsal.limit(0)==2,"plan drift");
+                check(Arrays.equals(Recipe.fromShare(Recipe.share(h.options)),expected),"share round trip");inMemory(h);
+            });
+        }
+        test("custom decimal and field preservation",()->{
+            Home h=pair();h.confirmBatch();h.press("只重试超标项");h.press("边长比例");h.editor().setText("75.125");
+            h.press("长边");h.press("边长比例");check(h.editor().value.equals("75.125"),"draft lost");
+            h.emitBytes=2;h.press("开始重试");h.press("采用 2 张");
+            check(h.options[15]==75125,"fraction");inMemory(h);
+        });
+        test("invalid input blocks retry and cancel leaves state alone",()->{
+            Home h=pair();BatchTrial original=h.rehearsal;h.confirmBatch();h.press("只重试超标项");
+            String[] names={"短边","长边","边长比例","总像素"};String[] values={"1.5","1279","100.001","0.0009"};
+            for(int i=0;i<4;i++){
+                h.press(names[i]);h.editor().setText(values[i]);h.press("开始重试");
+                check(h.editor().error!=null&&h.cr.sourceReads==2,"invalid input accepted");
+            }
+            h.press("返回筛选");h.press("取消");untouched(h,original);
+        });
+        test("unsupported HDR profile skips without fallback",()->{
+            Home h=pair();BatchTrial old=h.rehearsal;h.confirmBatch();h.press("只重试超标项");h.toggle().setChecked(true);
+            BatchPlan.supported=false;try{h.press("开始重试");}finally{BatchPlan.supported=true;}
+            check(h.encoded==2&&h.text().contains("高光参数不匹配"),"silent fallback");noChoice(h);untouched(h,old);
+        });
+        test("stopped trial excludes unmeasured items",()->{
+            Home h=pair();h.stopOnEncode=h.encoded+2;h.batch(false,true);check(all(h).size()==1,"setup");
+            int enc=h.encoded;retry(h,2);h.press("采用 1 张");
+            check(h.encoded==enc+1&&cap(h).size()==1&&all(h).size()==1,"unmeasured included");inMemory(h);
+        });
+        test("retry still over by one byte cannot be used",()->{
+            Home h=pair();BatchTrial before=h.rehearsal;retry(h,3);
+            check(h.text().contains("仍超出 1 字节")&&h.text().contains("仍超标 2 张"),"hidden byte");
+            noChoice(h);untouched(h,before);
+        });
+        test("partial read failure changes only confirmed survivor",()->{
+            Home h=pair();h.cr.failuresBeforeUncertain=1;retry(h,2);
+            check(h.text().contains("未通过 1 张")&&h.text().contains("第 2 张  ·  可采用"),"missing error");
+            h.press("采用 1 张");check(h.rehearsal.over(0)&&h.individual.size()==1&&h.individual.containsKey(h.cr.second),"failed row replaced");
+            inMemory(h);
+        });
+        test("codec failure retains original",()->{
+            Home h=pair();BatchTrial old=h.rehearsal;h.badEncoding=true;retry(h,2);
+            check(h.text().contains("未通过 2 张"),"missing failures");noChoice(h);untouched(h,old);
+        });
+        test("cancel second encode discards even an earlier success",()->{
+            Home h=pair();BatchTrial old=h.rehearsal;h.stopOnEncode=h.encoded+2;retry(h,2);
+            check(h.cancelled&&!h.sheet.showing&&h.status.value.contains("已取消重试"),"cancel reported");untouched(h,old);
+        });
+        test("cancel during second validation rolls back all",()->{
+            Home h=pair();BatchTrial old=h.rehearsal;retry(h,2);h.beforeUI=h::cancel;h.press("采用 2 张");
+            check(h.status.value.contains("已取消采用"),"cancel race");untouched(h,old);
+        });
+        test("source changed before retry is never encoded",()->{
+            Home h=pair();BatchTrial old=h.rehearsal;h.cr.data.get(h.cr.second)[0]^=1;retry(h,2);
+            check(h.encoded==3&&h.text().contains("原片已变化")&&h.text().contains("可采用 1 张"),"SHA check");
+            h.press("取消");untouched(h,old);
+        });
+        test("source changed between proposal and confirmation blocks entire adoption",()->{
+            Home h=pair();BatchTrial old=h.rehearsal;retry(h,2);h.cr.data.get(h.cr.second)[0]^=1;h.press("采用 2 张");
+            check(h.status.value.contains("第 2 张已变化"),"stale SHA");untouched(h,old);
+        });
+        test("current preview is bound to the same original",()->{
+            Home h=pair();BatchTrial old=h.rehearsal;retry(h,2);h.live=new Live(h.cr.initial);h.sourceHash=new byte[32];
+            h.press("采用 2 张");check(h.status.value.contains("当前预览"),"stale preview");untouched(h,old);
+        });
+        test("changed URI order before retry rejected",()->{
+            Home h=pair();BatchTrial old=h.rehearsal;h.confirmBatch();h.press("只重试超标项");
+            Collections.swap(h.items,0,1);h.press("开始重试");check(h.encoded==2&&h.cr.sourceReads==2,"changed order");untouched(h,old);
+        });
+        test("changed hidden setting of unrelated item rejected at adoption",()->{
+            Home h=measured();BatchTrial old=h.rehearsal;retry(h,2);int reads=h.cr.sourceReads;
+            h.individual.get(new Uri(4))[16]++;h.press("采用 1 张");
+            check(h.rehearsal==old&&h.cr.sourceReads==reads&&!h.individual.containsKey(h.cr.first),"unbound plan");inMemory(h);
+        });
+        test("setting drift while worker running fails at UI commit",()->{
+            Home h=pair();BatchTrial old=h.rehearsal;retry(h,2);h.beforeUI=()->h.common[16]++;h.press("采用 2 张");
+            check(h.status.value.contains("未采用"),"racy adoption");untouched(h,old);
+        });
+        test("proposal against a replaced identical trial rejected",()->{
+            Home h=pair();retry(h,2);Button old=h.find("采用 2 张");h.emitBytes=3;h.batch(false,true);
+            BatchTrial replacement=h.rehearsal;old.click();untouched(h,replacement);
+        });
+        test("detached adoption button and replacement retry",()->{
+            Home h=pair();BatchTrial old=h.rehearsal;retry(h,2);Button adopt=h.find("采用 2 张");
+            h.press("换个尺寸重试");adopt.click();untouched(h,old);
+            h.press("总像素");h.press("开始重试");h.press("采用 2 张");check(h.options[14]==4,"wrong replacement");
+        });
+        test("same input and converging plans cannot duplicate measured output",()->{
+            Home h=new Home();h.common=h.options=plan(0,2);int[] own=h.common.clone();own[13]=2900;
+            h.individual.put(h.cr.second,own);h.batch(false,true);retry(h,2);
+            check(h.text().contains("重复 1 张")&&h.encoded==3,"proposal collision");h.press("采用 1 张");
+            check(cap(h).size()==1&&all(h).size()==2&&h.rehearsal.over(1),"duplicate handling");inMemory(h);
+        });
+        test("adopted then filtered output digest mismatch refuses writes",()->{
+            Home h=pair();retry(h,2);h.press("采用 2 张");h.changeDigest=true;h.filtered(false,cap(h));
+            check(h.observed.failed==2&&h.cr.inserts==0&&h.dialogText.contains("试算不一致"),"digest gate bypass");
+        });
+        test("adopted then changed source is skipped before publication",()->{
+            Home h=pair();retry(h,2);h.press("采用 2 张");h.cr.data.get(h.cr.first)[0]^=1;h.filtered(false,cap(h));
+            check(h.observed.failed==1&&h.observed.finished==1&&h.cr.inserts==1&&h.dialogText.contains("原片或设置"),"source gate bypass");
+        });
+        test("explicit filtered save, readback and duplicate second pass",()->{
+            Home h=pair();retry(h,2);h.press("采用 2 张");inMemory(h);h.press("选择「未超标」");inMemory(h);
+            h.press("开始另存 2 张");
+            check(h.observed.finished==2&&h.cr.inserts==2&&h.cr.committed.size()==2&&h.cr.events.contains("pending-hash"),"publish");
+            int enc=h.encoded;h.filtered(false,cap(h));
+            check(h.observed.skipped==2&&h.cr.inserts==2&&h.encoded==enc&&h.saved.size()==2,"repeated save");
+        });
+        System.out.println("retry47: "+(runs-failures)+"/"+runs+" passed");
+        if(failures!=0||runs!=37)throw new AssertionError("incomplete retry suite "+runs);
+    }
+}
+// ---
+class TextView extends Label {}
+class EditText extends TextView {
+    String error;
+    EditText(Home h){}
+    void setSingleLine(){}void setTextSize(int s){}void setTextColor(int c){}
+    void setInputType(int i){}void setSelectAllOnFocus(boolean s){}
+    void setContentDescription(String s){}String getText(){return value;}
+    void setError(String s){error=s;}void requestFocus(){}
+}
+class InputType {static final int TYPE_CLASS_NUMBER=1,TYPE_NUMBER_FLAG_DECIMAL=2;}
+class BatchPlan {static boolean supported=true;static boolean supports(Live x){return supported;}}
